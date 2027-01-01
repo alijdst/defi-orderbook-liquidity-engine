@@ -2,51 +2,83 @@
 
 A compact local-only DeFi demo with Solidity, Foundry tests, and a TypeScript/ethers.js backend.
 
-> Educational demo only. Not audited, not production-ready, and not for real funds.
+> **Educational demo only.** This project is unaudited, is not production-ready, and must not be used with real funds.
 
 ## Architecture
-- MockERC20: local test token.
-- LiquidityPool: deposit and withdraw token balances.
-- OrderBook: create and cancel owner-controlled limit orders; emits events.
-- Backend: Express API, ethers.js contract integration, and event listeners.
 
-This project demonstrates contract interaction and event-driven backend integration. It does not implement production matching, margin, liquidation, or oracle pricing.
+- **MockERC20:** local development token with an unrestricted mint function.
+- **LiquidityPool:** minimal deposit and withdrawal accounting for the demo token.
+- **OrderBook:** stores limit-order metadata, allows the order creator to cancel, and emits events.
+- **Backend:** Express API using ethers.js for contract reads and transactions, with process-level event listeners.
+
+The project demonstrates smart-contract interaction and backend integration. It does not implement production order matching, asset escrow, settlement, margin, liquidation, or oracle pricing.
 
 ## Requirements
-Node.js 20+, npm 9+, and Foundry (forge, cast, anvil).
+
+- Node.js 20+
+- npm 9+
+- Foundry (forge, cast, anvil)
 
 ## Quick start
-1. Install Foundry's test library: `forge install foundry-rs/forge-std --no-commit`
-2. Run tests: `forge test -vv`
-3. Start Anvil in another terminal: `anvil`
-4. Deploy locally using Anvil's first development key only on the local chain:
-```bash
-export PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
-forge script script/Deploy.s.sol:DeployScript --rpc-url http://127.0.0.1:8545 --broadcast
-```
-5. Copy `.env.example` to `backend/.env`, fill in the printed contract addresses, then:
-```bash
-cd backend
-npm install
-npm run build
-npm start
-```
+
+1. Install the Foundry test library:
+   forge install foundry-rs/forge-std --no-commit
+2. Run the Solidity tests:
+   forge test -vv
+3. Start a local Anvil node in another terminal:
+   anvil
+4. Deploy to the local Anvil chain. The following is Anvil's publicly known first development key and is for local development only:
+   PRIVATE_KEY=0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+   forge script script/Deploy.s.sol:DeployScript --rpc-url http://127.0.0.1:8545 --broadcast
+5. Copy .env.example to backend/.env, then fill in the deployed contract addresses and local signer key. From the backend directory:
+   npm install
+   npm run build
+   npm test
+   npm start
 
 ## API
-- GET /health
-- GET /orders/next-id
-- GET /pool/balance/:address
-- POST /orders with JSON: `{"asset":"ETH-USD","isBuy":true,"price":"2500","amount":"0.1"}`
-- POST /orders/:id/cancel
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| GET | /health | Checks RPC connectivity and reports chain ID and signer configuration. |
+| GET | /orders/next-id | Reads the next order ID. |
+| GET | /pool/balance/:address | Reads the address's recorded pool deposit balance. |
+| POST | /orders | Submits a demo order transaction. |
+| POST | /orders/:id/cancel | Cancels an order created by the configured signer. |
+
+Example request for POST /orders:
+
+    { "asset": "ETH-USD", "isBuy": true, "price": "2500", "amount": "0.1" }
+
+The market symbol is encoded as a right-padded bytes32. Price and amount are decimal strings interpreted with a fixed 18-decimal convention. Symbols are limited to 1–32 ASCII characters matching letters, digits, dot, underscore, and hyphen.
 
 ## Environment
-RPC_URL, PRIVATE_KEY (optional for read-only calls), TOKEN_ADDRESS, POOL_ADDRESS, ORDERBOOK_ADDRESS, PORT.
 
-## Security limitations
-The contracts intentionally use simplified accounting and token assumptions. There is no audit, access-control framework, reentrancy guard, fee model, matching engine, price oracle, leverage, or liquidation. Do not deploy with real assets. The Anvil private key above is publicly known and must never be used on a public network.
+See .env.example:
 
-## Layout
-contracts/ Solidity; test/ Foundry tests; script/ deployment; backend/src/ TypeScript API and event listener.
+- RPC_URL: JSON-RPC endpoint (defaults to local Anvil).
+- PRIVATE_KEY: single backend transaction signer; optional for read-only endpoints.
+- TOKEN_ADDRESS, POOL_ADDRESS, ORDERBOOK_ADDRESS: deployed contract addresses.
+- PORT: API port (defaults to 3000).
+
+## Important limitations
+
+- The backend uses one configured signer for all write requests. It is **not** a user-wallet, authenticated, or multi-tenant architecture. Anyone who can reach the demo API may trigger transactions from that signer; keep it local and never expose it publicly.
+- Cancellation succeeds only for an order owned by the configured signer.
+- The mock token's mint function is unrestricted and must never be treated as a production asset.
+- The pool uses simplified token interactions and has not been reviewed for adversarial token behavior.
+- Orders are metadata only: there is no escrow, matching engine, settlement, partial fills, price-time priority, margin, liquidation, or oracle validation.
+- Event listeners write to process logs only. They are not a durable indexer and do not handle restart-safe cursors, confirmations, chain reorganizations, or persistent storage.
+- No security audit or formal verification has been performed.
+
+## Project layout
+
+- contracts/: Solidity contracts.
+- test/: Foundry contract tests.
+- script/: local deployment script.
+- backend/src/: TypeScript API and input validation.
+- docs/architecture.md: architecture and trust-boundary notes.
 
 ## License
+
 MIT
