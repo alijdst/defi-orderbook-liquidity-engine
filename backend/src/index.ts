@@ -1,9 +1,10 @@
 import "dotenv/config";
 import express from "express";
-import { Contract, JsonRpcProvider, Wallet, isAddress, parseUnits } from "ethers";
+import { Contract, JsonRpcProvider, Wallet, isAddress } from "ethers";
+import { encodeMarket, parseOrderId, parsePositiveUnits } from "./validation";
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "16kb" }));
 
 const provider = new JsonRpcProvider(process.env.RPC_URL ?? "http://127.0.0.1:8545");
 const privateKey = process.env.PRIVATE_KEY;
@@ -40,8 +41,8 @@ app.get("/orders/next-id", async (_req, res) => {
   try {
     const id = await orderBook.nextOrderId();
     res.json({ nextOrderId: id.toString() });
-  } catch (error) {
-    res.status(502).json({ error: error instanceof Error ? error.message : "RPC request failed" });
+  } catch {
+    res.status(502).json({ error: "Unable to read order ID from RPC" });
   }
 });
 
@@ -51,40 +52,51 @@ app.get("/pool/balance/:address", async (req, res) => {
   try {
     const [balance, decimals] = await Promise.all([pool.deposits(req.params.address), token.decimals()]);
     res.json({ address: req.params.address, balance: balance.toString(), decimals: Number(decimals) });
-  } catch (error) {
-    res.status(502).json({ error: error instanceof Error ? error.message : "RPC request failed" });
+  } catch {
+    res.status(502).json({ error: "Unable to read pool balance from RPC" });
   }
 });
 
 app.post("/orders", async (req, res) => {
   if (!orderBook || !signer) return res.status(503).json({ error: "Orderbook or signer is not configured" });
+
   const { asset, isBuy, price, amount } = req.body ?? {};
-  if (typeof asset !== "string" || !asset.trim() || typeof isBuy !== "boolean") {
-    return res.status(400).json({ error: "asset and boolean isBuy are required" });
+  const market = encodeMarket(asset);
+  const parsedPrice = parsePositiveUnits(price);
+  const parsedAmount = parsePositiveUnits(amount);
+
+  if (!market) return res.status(400).json({ error: "asset must be a 1-32 character ASCII market symbol" });
+  if (typeof isBuy !== "boolean") return res.status(400).json({ error: "isBuy must be a boolean" });
+  if (parsedPrice === null || parsedAmount === null) {
+    return res.status(400).json({ error: "price and amount must be positive decimal strings with at most 18 decimal places" });
   }
-  if (!/^\d+(\.\d+)?$/.test(String(price)) || !/^\d+(\.\d+)?$/.test(String(amount)) ||
-      Number(price) <= 0 || Number(amount) <= 0) {
-    return res.status(400).json({ error: "price and amount must be positive decimal strings" });
-  }
+
   try {
-    const market = "0x" + Buffer.from(asset.trim().toUpperCase()).toString("hex").padEnd(64, "0").slice(0, 64);
-    const tx = await orderBook.placeOrder(market, isBuy ? 0 : 1, parseUnits(String(price), 18), parseUnits(String(amount), 18));
+    const tx = await orderBook.placeOrder(market, isBuy ? 0 : 1, parsedPrice, parsedAmount);
     const receipt = await tx.wait();
+    if (!receipt || receipt.status !== 1) {
+      return res.status(502).json({ error: "Order transaction was not confirmed successfully" });
+    }
     res.status(201).json({ transactionHash: receipt.hash, status: receipt.status });
-  } catch (error) {
-    res.status(502).json({ error: error instanceof Error ? error.message : "Transaction failed" });
+  } catch {
+    res.status(502).json({ error: "Order transaction failed" });
   }
 });
 
 app.post("/orders/:id/cancel", async (req, res) => {
   if (!orderBook || !signer) return res.status(503).json({ error: "Orderbook or signer is not configured" });
-  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: "Invalid order id" });
+  const orderId = parseOrderId(req.params.id);
+  if (orderId === null) return res.status(400).json({ error: "Invalid order ID" });
+
   try {
-    const tx = await orderBook.cancelOrder(BigInt(req.params.id));
+    const tx = await orderBook.cancelOrder(orderId);
     const receipt = await tx.wait();
+    if (!receipt || receipt.status !== 1) {
+      return res.status(502).json({ error: "Cancellation transaction was not confirmed successfully" });
+    }
     res.json({ transactionHash: receipt.hash, status: receipt.status });
-  } catch (error) {
-    res.status(502).json({ error: error instanceof Error ? error.message : "Transaction failed" });
+  } catch {
+    res.status(502).json({ error: "Cancellation transaction failed; verify that the order exists and belongs to the configured signer" });
   }
 });
 
@@ -96,4 +108,7 @@ if (orderBook) {
 }
 
 const port = Number(process.env.PORT ?? 3000);
+if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  throw new Error("PORT must be an integer between 1 and 65535");
+}
 app.listen(port, () => console.log(`Backend listening on :${port}`));
